@@ -17,6 +17,7 @@
 #include "aa_session.hpp"
 #include "aa_media_out.hpp"
 #include "aa_mic.hpp"
+#include "aa_pinch_config.h"
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -689,7 +690,7 @@ void stop_live(int)
 // nbt_knob writes "R <key> <delta>" (rotary) / "K <key> <0|1>" (key up/down) lines into this FIFO.
 // Opened O_RDWR so the FIFO never reports EOF when nbt_knob is not running. Only the keys declared on input channel 7
 // are accepted: HOME 3, BACK 4, CALL 5, DPAD 19..23, SEARCH 84, ROTARY 65536, MEDIA 65537, NAVIGATION 65538, and the
-// media keys PLAY_PAUSE 85, NEXT 87, PREVIOUS 88 (steering wheel, 2026-11-12; all in the DHU template's keycodes_supported).
+// media keys PLAY_PAUSE 85, NEXT 87 and PREVIOUS 88. "Z <1|-1>" starts one projected pinch.
 const char* const kInputFifo = "/fs/ram3/nbt-aa-native/input.fifo";
 
 // Car day/night for Android Auto's night mode (dark maps at night). This NBT has no day/night car data property, so the
@@ -722,13 +723,75 @@ bool allowed_key(unsigned k)
            k == 65536 || k == 65537 || k == 65538;
 }
 
+bool pinchAllowed()
+{
+    return access(NBT_AA_PINCH_READY, F_OK) == 0 && access(NBT_AA_PINCH_SETTING, F_OK) == 0 &&
+           access("/fs/ram3/nbt-aa-hidden", F_OK) != 0;
+}
+
+struct Pinch {
+    enum { intervalMs = 30, dragSteps = 4 };
+    int step, halfGap, gapStep;
+    long long due;
+
+    Pinch() : step(0), halfGap(0), gapStep(0), due(0) {}
+
+    void touch(nbt::AASession& session, int action, int count, int index) const
+    {
+        // The visible rows of the 1280x720 projection are 0..479 in the same touch coordinates.
+        const nbt::TouchEventOut event = {count, {{0, 580, 240 - halfGap}, {1, 580, 240 + halfGap}}, action, index};
+        session.postTouchEvent(event);
+    }
+
+    void start(nbt::AASession& session, bool zoomIn)
+    {
+        if (step || !pinchAllowed()) return;
+        if (!session.isTouchInputReady()) {
+            printf("AA_INPUT pinch ignored: touch input not available\n");
+            return;
+        }
+        halfGap = zoomIn ? 40 : 80;
+        gapStep = zoomIn ? 10 : -10;
+        touch(session, 0, 1, 0);   // PRESS
+        touch(session, 5, 2, 1);   // POINTER_DOWN
+        step = 1;
+        due = now_ms() + intervalMs;
+        printf("AA_INPUT pinch %s at (580,240)\n", zoomIn ? "in" : "out");
+    }
+
+    void finish(nbt::AASession& session)
+    {
+        if (!step) return;
+        touch(session, 6, 2, 1);   // POINTER_UP, including the lifting finger
+        touch(session, 1, 1, 0);   // RELEASE
+        step = 0;
+    }
+
+    void tick(nbt::AASession& session)
+    {
+        if (!step) return;
+        if (!pinchAllowed()) {
+            finish(session);
+        } else if (now_ms() >= due) {
+            if (step > dragSteps) {
+                finish(session);
+            } else {
+                halfGap += gapStep;
+                touch(session, 2, 2, 0);   // DRAG
+                ++step;
+                due = now_ms() + intervalMs;
+            }
+        }
+    }
+};
+
 struct InputLines {
     char b[256]; // partial line buffer
     size_t n;
     InputLines() : n(0) {}
 };
 
-void handle_input(int fd, InputLines& in, nbt::AASession& session)
+void handle_input(int fd, InputLines& in, nbt::AASession& session, Pinch& pinch, bool canPinch)
 {
     for (;;) {
         if (in.n >= sizeof(in.b))
@@ -744,7 +807,9 @@ void handle_input(int fd, InputLines& in, nbt::AASession& session)
             char kind = 0;
             unsigned key = 0;
             int value = 0;
-            if (sscanf(start, "%c %u %d", &kind, &key, &value) == 3 && allowed_key(key)) {
+            if (canPinch && (!strcmp(start, "Z 1") || !strcmp(start, "Z -1"))) {
+                pinch.start(session, start[2] == '1');
+            } else if (sscanf(start, "%c %u %d", &kind, &key, &value) == 3 && allowed_key(key)) {
                 if (kind == 'R' && key == 65536 && value >= -20 && value <= 20 && value)
                     session.postRelativeEvent(key, value);
                 else if (kind == 'K' && (value == 0 || value == 1))
@@ -900,6 +965,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     }
     int input = -1;
     InputLines lines;
+    Pinch pinch;
     if (c.live) {
         struct stat st;
         if (lstat(kInputFifo, &st) == 0 && S_ISFIFO(st.st_mode))
@@ -927,6 +993,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
         pthread_mutex_unlock(&c.mutex);
         const bool want_stop = live_stop || (!c.live && now_ms() - start >= seconds * 1000LL) || finished;
         if (want_stop && !bye_until) {
+            pinch.finish(session);
             session.postByeBye();
             bye_until = now_ms() + 1000;
             printf("AA_BYEBYE requested\n");
@@ -953,6 +1020,8 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             next_focus_check = now_ms() + 250;
             const int visible = access("/fs/ram3/nbt-aa-hidden", F_OK) != 0;
             if (visible != shown_state) {
+                if (!visible)
+                    pinch.finish(session);
                 shown_state = visible;
                 session.postVideoFocus(visible != 0);
                 printf("AA_VIDEO_FOCUS %s\n", visible ? "PROJECTED (page on screen)" : "NATIVE (iDrive on screen)");
@@ -963,14 +1032,16 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
         FD_SET(c.socket, &fds);
         if (input >= 0)
             FD_SET(input, &fds);
-        struct timeval timeout = {0, 100000};
+        if (!bye_until)
+            pinch.tick(session);
+        struct timeval timeout = {0, pinch.step ? Pinch::intervalMs * 1000 : 100000};
         int ready = select((input > c.socket ? input : c.socket) + 1, &fds, 0, 0, &timeout);
         if (ready < 0 && errno == EINTR)
             continue;
         if (ready < 0)
             break;
         if (ready && input >= 0 && FD_ISSET(input, &fds))
-            handle_input(input, lines, session);
+            handle_input(input, lines, session, pinch, !bye_until);
         if (ready && FD_ISSET(c.socket, &fds)) { // session -> phone
             unsigned char b[65536];
             ssize_t n = recv(c.socket, b, sizeof(b), 0);
@@ -983,6 +1054,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     }
 
     // ---- shutdown ----
+    pinch.finish(session);
     if (input >= 0)
         close(input);
     if (bye_until)

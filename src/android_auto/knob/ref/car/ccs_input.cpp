@@ -19,11 +19,12 @@ const uint16_t kDevCtrlKeys[] = { 0xE510, 0xE503, 0xE505, 0xE512, 0xE514, 0xE501
 
 } // namespace
 
-CcsInput::CcsInput() : pttAssistant_(false), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
+CcsInput::CcsInput() : pttAssistant_(false), cb_(NULL), user_(NULL), pushBeforeRotation_(NULL), statusLogged_(0), ccsLogged_(0) {}
 
-bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
+bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user, bool (*pushBeforeRotation)()) {
     cb_ = cb;
     user_ = user;
+    pushBeforeRotation_ = pushBeforeRotation;
     applyCcsConfig(cfg, dec_);
     pttAssistant_ = cfg.pttAssistant;
     printf("[Knob] iDrive controller input: instance %02X (CCS35up C46/C47) or %02X (CCS C10/C20), rotary%s, keys:",
@@ -96,7 +97,7 @@ void CcsInput::onController(const most::View& m) {
         }
     }
     CcsEvent ev[16];
-    int n = dec_.feed(m.fblock, m.inst, m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 16);
+    int n = dec_.feed(m.fblock, m.inst, m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 16, pushBeforeRotation_);
     for (int i = 0; i < n; ++i) {
         if (ev[i].kind == 2)
             printf("[Knob] %s delta=%d -> AA relative key %u\n", ev[i].what, ev[i].delta, ev[i].keycode);

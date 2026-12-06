@@ -27,7 +27,7 @@ public:
     CcsInput();
 
     // Before the client's start(). False: the client has no room for the routes or keys, and the controller stays silent.
-    bool attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user);
+    bool attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user, bool (*pushBeforeRotation)() = 0);
 
 private:
     static void controllerTramp(const most::View& m, void* self);
@@ -42,6 +42,7 @@ private:
     bool pttAssistant_;
     CcsEventCb cb_;
     void* user_;
+    bool (*pushBeforeRotation_)();
     unsigned statusLogged_;    // CCS35up status messages seen, for the first few log lines
     unsigned ccsLogged_;       // older CCS protocol lines logged
 };

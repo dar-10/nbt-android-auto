@@ -97,14 +97,19 @@ public:
 
     // Feed one MOST message. Returns the number of events written to out (at most max).
     int feed(uint8_t fblock, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t* d, size_t n,
-             CcsEvent* out, int max) {
+             CcsEvent* out, int max, bool (*pushBeforeRotation)() = 0) {
         int k = 0;
         if (fblock != 0xE5 || op != 0xC || !d) return 0;
         if ((fkt == 0xC10 || fkt == 0xC20) && inst == ccsInst_) return feedCcs(inst, fkt, d, n, out, max);
         if (inst != inst_) return 0;
         if (fkt == 0xC46 && n >= 5) {
-            int pos = (d[1] << 8) | d[2];
-            if (lastPos_ >= 0 && pos != lastPos_) {
+            const bool push = d[3] != 0;
+            const int pos = (d[1] << 8) | d[2];
+            const bool turned = lastPos_ >= 0 && pos != lastPos_;
+            // Only a gesture consumer needs a press from the same status before its turn.
+            const bool pushFirst = turned && push && !pushDown_ && pushBeforeRotation && pushBeforeRotation();
+            if (pushFirst) add(out, max, k, 1, AAK_DPAD_CENTER, 1, 0, "PUSH");
+            if (turned) {
                 int delta = (int)(int16_t)(uint16_t)(pos - lastPos_);   // wrap-safe
                 if (invert_) delta = -delta;
                 if (delta != 0) add(out, max, k, 2, AAK_ROTARY_CONTROLLER, 0, delta, "ROTARY");
@@ -116,9 +121,8 @@ public:
                 if (tk) add(out, max, k, 1, tk, 1, 0, tiltName(tk));
                 tiltKey_ = tk;
             }
-            bool push = d[3] != 0;
             if (push != pushDown_) {
-                add(out, max, k, 1, AAK_DPAD_CENTER, push ? 1 : 0, 0, "PUSH");
+                if (!pushFirst) add(out, max, k, 1, AAK_DPAD_CENTER, push ? 1 : 0, 0, "PUSH");
                 pushDown_ = push;
             }
         } else if ((fkt == 0xC47 || fkt == 0xC4F) && n >= 1) {

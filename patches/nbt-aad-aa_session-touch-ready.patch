@@ -1,0 +1,24 @@
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -593,3 +593,11 @@
++bool AASession::isTouchInputReady() {
++    if (!touch_fwd_) return false;
++    pthread_mutex_lock(&touch_mutex_);
++    const bool ready = input_ready_;
++    pthread_mutex_unlock(&touch_mutex_);
++    return ready;
++}
++
+ void AASession::postTouchEvent(const TouchEventOut& ev) {
+     if (!touch_fwd_) return;
+     pthread_mutex_lock(&touch_mutex_);
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -50,6 +50,7 @@
+     bool isActive() const { return isRunning(); }   // true from start() until the session ended or stop()
+     // Touch forwarding (default on, NBT_TOUCH_FWD=0 disables): thread-safe, called from the touch thread.
+     // Events are queued and sent by the session thread.
++    bool isTouchInputReady();
+     void postTouchEvent(const TouchEventOut& ev);
+     // iDrive controller (default on, NBT_KNOB=0 disables): hard keys / tilt / push as Android key events, rotary as a
+     // relative event (keycode 65536 ROTARY_CONTROLLER). Thread-safe; sent on input channel 7.

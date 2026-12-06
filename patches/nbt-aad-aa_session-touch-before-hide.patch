@@ -1,0 +1,49 @@
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -723,6 +723,11 @@
+         if (!sendMicFrame(mic[i])) { printf("[AASession] mic -> phone: SEND FAILED\n"); break; }
+         if ((mic_sent_++ % 250) == 0) printf("[AASession] mic -> phone: %u chunks sent (%u bytes each)\n", mic_sent_, (unsigned)mic[i].size());
+     }
++    // Release active contacts before taking away projection or closing the session.
++    if (bye || focus == 2) {
++        sendTouchEvents(work);
++        work.clear();
++    }
+     if (bye) {
+         bool ok = false;
+         if (cryptor_.isHandshakeComplete()) {
+@@ -745,14 +750,18 @@
+             printf("[AASession] key -> phone: key=%u %s (%s)\n", keys[i].keycode, keys[i].down ? "down" : "up", ok ? "sent" : "SEND FAILED");
+         if (!ok) return;
+     }
++    sendTouchEvents(work);
++}
++
++void AASession::sendTouchEvents(const std::vector<TouchEventOut>& events) {
+     static int logged = 0;
+-    for (size_t i = 0; i < work.size(); ++i) {
+-        bool ok = sendTouchEvent(work[i]);
+-        if (work[i].action != 2 || logged < 40) {
+-            if (work[i].action == 2) ++logged;
++    for (size_t i = 0; i < events.size(); ++i) {
++        bool ok = sendTouchEvent(events[i]);
++        if (events[i].action != 2 || logged < 40) {
++            if (events[i].action == 2) ++logged;
+             printf("[AASession] touch -> phone: action=%d idx=%d n=%d first=(%d,%d) (%s)\n",
+-                   work[i].action, work[i].index, work[i].n,
+-                   work[i].n ? work[i].p[0].x : -1, work[i].n ? work[i].p[0].y : -1, ok ? "sent" : "SEND FAILED");
++                   events[i].action, events[i].index, events[i].n,
++                   events[i].n ? events[i].p[0].x : -1, events[i].n ? events[i].p[0].y : -1, ok ? "sent" : "SEND FAILED");
+         }
+         if (!ok) break;
+     }
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -122,6 +122,7 @@
+     void finishSession();
+     void drainTouch();                       // session thread only
+     bool sendTouchEvent(const TouchEventOut& ev);  // session thread only
++    void sendTouchEvents(const std::vector<TouchEventOut>& events);
+     struct KeyOut { uint32_t keycode; int down; int delta; bool rel; };
+     bool sendKeyEvent(const KeyOut& k);            // session thread only
+     std::vector<KeyOut> key_queue_;                // guarded by touch_mutex_

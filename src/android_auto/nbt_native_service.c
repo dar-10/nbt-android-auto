@@ -29,6 +29,7 @@
  * Status for the HMI: status.txt (private) and /fs/ram3/nbt-aa-state (world readable), see report().
  * Exit status: 2 = wrong arguments, not root, runtime directory missing or service already running; otherwise 0.
  */
+#include "aa_pinch_config.h"
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -773,6 +774,7 @@ int main(int argc, char** argv)
         split(walargs, wargv + 1, 15);
     }
     gate = access("gate.mode", F_OK) == 0;
+    unlink(NBT_AA_PINCH_READY);
     /* Hardware video mode (hw.mode, car-proven path 2026-11-07): the decoder renders into the stock video window
      * (decode_runner "screen"), nbt_hwvideo asks VideoApp for the video connection and shows it in front of iDrive.
      * No YUV FIFO, no RGBA conversion, no WAL sprites. Takes precedence over wal.args. */
@@ -832,6 +834,10 @@ int main(int argc, char** argv)
          * 480 rows (inset 0,240,0,0, as NBT-AAD's own default for this panel) and nbt_decoder shows those rows 1:1:
          * sharp, instead of 800x480 stretched 1.6x horizontally. 2.4x the pixels to decode on the CPU. */
         const int sharp = !gsplit && access("decoder.720", F_OK) == 0;
+        if (sharp) {
+            int fd = open(NBT_AA_PINCH_READY, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) close(fd);
+        }
         center = right = res720 = 0;
         ana = !gsplit && !sharp;
         setenv("NBT_VID_RES", sharp ? "2" : "1", 1);

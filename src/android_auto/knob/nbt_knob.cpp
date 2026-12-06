@@ -99,6 +99,7 @@
 //              NBT_KNOB_INVERT=1, NBT_KEY_<MENU|BACK|OPTIONS|COM|MEDIA|NAV|MAP>=keycode (0 = keep for iDrive)
 #include "most/client.hpp"
 #include "kombi_list.hpp"
+#include "../aa_pinch_config.h"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
 #include <dlfcn.h>
@@ -2375,6 +2376,18 @@ bool ownKey(const nbt::car::CcsEvent& ev) {
     return nowMs() < g_ownC20Until && !strcmp(ev.what, g_ownKey);
 }
 
+bool knobPinchActive() {
+    return access(NBT_AA_PINCH_SETTING, F_OK) == 0 && access(NBT_AA_PINCH_READY, F_OK) == 0 &&
+           aaActive() && !carPlaySession();
+}
+
+void knobClick(unsigned key, const char* what) {
+    char line[48];
+    const int n = snprintf(line, sizeof(line), "K %u 1\nK %u 0\n", key, key);
+    printf("[Knob->AA] %s key=%u\n", what, key);
+    forward(line, (size_t)n);
+}
+
 void onKnob(const nbt::car::CcsEvent& ev, void*) {
     char line[48];
     int n;
@@ -2392,6 +2405,29 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
                    ev.down ? "down" : "up", g_ctrlSrc, g_ctrlProto == 1 ? "C10" : "C46");
             return;
         }
+    }
+    // Defer the physical center button until release so push + rotate can replace it with zoom.
+    static enum { idle, held, zoomed } push = idle;
+    if (ev.kind == 1 && ev.keycode == nbt::AAK_DPAD_CENTER && !strcmp(ev.what, "PUSH")) {
+        if (ev.down && knobPinchActive()) {
+            push = held;
+            return;
+        }
+        if (!ev.down && push != idle) {
+            const bool click = push == held && !ev.cancel && aaActive() && !carPlaySession();
+            push = idle;
+            if (click) knobClick(nbt::AAK_DPAD_CENTER, "PUSH (click)");
+            return;
+        }
+    }
+    if (ev.kind == 2 && ev.keycode == nbt::AAK_ROTARY_CONTROLLER && push != idle) {
+        push = zoomed;
+        if (ev.delta && aaActive() && !carPlaySession()) {
+            const char* command = ev.delta > 0 ? "Z 1\n" : "Z -1\n";
+            printf("[Knob->AA] pinch %s", command);
+            forward(command, strlen(command));
+        }
+        return;
     }
     // BACK on the Android Auto page: short -> the phone (on the release), long -> iDrive (tuiKeysIfNeeded)
     // BACK elsewhere: iDrive's; held long -> Android Auto to the front ("Hold BACK to show", tuiKeysIfNeeded)
@@ -3158,7 +3194,7 @@ int main(int argc, char** argv) {
     // first every E5 message (see g_e5: the key events' messages; onC20 from it), then CcsInput's decoder
     if (!most.addRoute(0xE5, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onE5, NULL))
         printf("[Knob] no room for the controller message route\n");
-    if (!ccs.attach(most, nbt::car::readCcsConfig(), &onKnob, NULL)) return 3;
+    if (!ccs.attach(most, nbt::car::readCcsConfig(), &onKnob, NULL, &knobPinchActive)) return 3;
     g_wheelUp = wheelKey("NBT_WHEEL_UP", 87); g_wheelDown = wheelKey("NBT_WHEEL_DOWN", 88); g_wheelPush = wheelKey("NBT_WHEEL_PUSH", 85);
     if (!most.addRoute(0x15, 0x02, nbt::most::kAny, 0xC, &onWheel, NULL)) printf("[Knob] no room for the steering wheel route\n");
     g_auxButton = wheelKey("NBT_AUX_FAVORITE", 0);
