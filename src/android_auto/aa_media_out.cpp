@@ -350,7 +350,7 @@ void* promptWriter(void*) {
             nextCheck = now + 50;
             const int src = carSource();
             const bool onAa = src == -1 || src == (int)g_aaSource;   // unknown: keep everything on the main output
-            bool* bbbb = (bool*)&onAa; *bbbb = false; const bool voice = access(kVoice, F_OK) == 0;
+            const bool voice = access(kVoice, F_OK) == 0;
             pthread_mutex_lock(&g_mx);
             const Stream& g = g_s[S_GUIDE];
             const Stream& s = g_s[S_SYSTEM];
